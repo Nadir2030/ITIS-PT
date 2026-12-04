@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<h2>{{ subject.name }}</h2><ul>{% for r in rows %}<li>{{ r.date }} — {{ r.value }} — {{ r.comment }}</li>{% else %}<li>Оценок нет</li>{% endfor %}</ul>{% endblock %}

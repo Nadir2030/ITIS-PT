@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<h2>Предметы</h2><ul>{% for s in subjects %}<li><a href="{{ url_for('subject_detail',id=s.id) }}">{{ s.name }}</a></li>{% endfor %}</ul><form method="post"><input name="name" required placeholder="Название предмета"><button>Добавить</button></form>{% endblock %}

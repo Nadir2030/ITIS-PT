@@ -1,0 +1,6 @@
+<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>GradeBook</title></head><body>
+<h1>GradeBook</h1><nav><a href="{{ url_for('index') }}">Главная</a>
+{% if session.user_id %} | <a href="{{ url_for('subject_list') }}">Предметы</a> | <a href="{{ url_for('grades') }}">Оценки</a> | <a href="{{ url_for('statistics') }}">Статистика</a> | <a href="{{ url_for('guestbook') }}">Гостевая книга</a>
+<form method="post" action="{{ url_for('logout') }}"><button>Выход</button></form>
+{% else %} | <a href="{{ url_for('register') }}">Регистрация</a> | <a href="{{ url_for('login') }}">Вход</a>{% endif %}</nav><hr>
+{% if error %}<p>{{ error }}</p>{% endif %}{% block content %}{% endblock %}</body></html>

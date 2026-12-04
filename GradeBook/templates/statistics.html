@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<h2>Статистика</h2><table border="1"><tr><th>Предмет</th><th>Количество оценок</th><th>Средний балл</th></tr>{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.count }}</td><td>{{ r.average if r.average is not none else '—' }}</td></tr>{% endfor %}</table>{% endblock %}
