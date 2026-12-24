@@ -1,1 +1,54 @@
-{% extends 'base.html' %}{% block content %}<h2>Оценки</h2><a href="{{ url_for('grade_form') }}">Добавить оценку</a><form method="get"><select name="subject_id"><option value="">Все предметы</option>{% for s in subjects %}<option value="{{ s.id }}" {% if request.args.get('subject_id')==s.id|string %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select><select name="sort">{% for key,label in [('date','Дата'),('value','Оценка'),('subject','Предмет')] %}<option value="{{ key }}" {% if request.args.get('sort','date')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><select name="order"><option value="desc">По убыванию</option><option value="asc" {% if request.args.get('order')=='asc' %}selected{% endif %}>По возрастанию</option></select><button>Применить</button></form><table border="1"><tr><th>Предмет</th><th>Оценка</th><th>Дата</th><th>Комментарий</th><th>Действия</th></tr>{% for r in rows %}<tr><td>{{ r.subject }}</td><td>{{ r.value }}</td><td>{{ r.date }}</td><td>{{ r.comment }}</td><td><a href="{{ url_for('grade_form',id=r.id) }}">Изменить</a><form method="post" action="{{ url_for('grade_delete',id=r.id) }}"><button>Удалить</button></form></td></tr>{% endfor %}</table>{% for p in range(1,pages+1) %}<a href="{{ url_for('grades',page=p,subject_id=request.args.get('subject_id',''),sort=request.args.get('sort','date'),order=request.args.get('order','desc'),limit=request.args.get('limit',10)) }}">{{ p }}</a> {% endfor %}{% endblock %}
+{% extends 'base.html' %}
+{% block content %}
+<h2>Оценки</h2>
+<a href="{{ url_for('grade_form') }}">Добавить оценку</a>
+<form method="get">
+    <label for="q">Поиск по предмету и комментарию:</label>
+    <input id="q" name="q" type="search" value="{{ request.args.get('q', '') }}" placeholder="Например, История">
+    <label for="subject_id">Предмет:</label>
+    <select id="subject_id" name="subject_id">
+        <option value="">Все предметы</option>
+        {% for s in subjects %}
+        <option value="{{ s.id }}" {% if request.args.get('subject_id') == s.id|string %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+    </select>
+    <label for="value">Оценка:</label>
+    <select id="value" name="value">
+        <option value="">Все оценки</option>
+        {% for mark in range(1, 6) %}
+        <option value="{{ mark }}" {% if request.args.get('value') == mark|string %}selected{% endif %}>{{ mark }}</option>
+        {% endfor %}
+    </select>
+    <label for="sort">Сортировка:</label>
+    <select id="sort" name="sort">
+        {% for key, label in [('date', 'Дата'), ('value', 'Оценка'), ('subject', 'Предмет'), ('id', 'Номер записи')] %}
+        <option value="{{ key }}" {% if request.args.get('sort', 'date') == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+    </select>
+    <select name="order" aria-label="Порядок сортировки">
+        <option value="desc">По убыванию</option>
+        <option value="asc" {% if request.args.get('order') == 'asc' %}selected{% endif %}>По возрастанию</option>
+    </select>
+    <button>Применить</button>
+    <a href="{{ url_for('grades') }}">Сбросить</a>
+</form>
+{% if rows %}
+<table border="1">
+    <tr><th>Предмет</th><th>Оценка</th><th>Дата</th><th>Комментарий</th><th>Действия</th></tr>
+    {% for r in rows %}
+    <tr>
+        <td>{{ r.subject }}</td><td>{{ r.value }}</td><td>{{ r.date }}</td><td>{{ r.comment }}</td>
+        <td>
+            <a href="{{ url_for('grade_form', id=r.id) }}">Изменить</a>
+            <form method="post" action="{{ url_for('grade_delete', id=r.id) }}"><button>Удалить</button></form>
+        </td>
+    </tr>
+    {% endfor %}
+</table>
+{% else %}
+<p>Ничего не найдено.</p>
+{% endif %}
+{% for p in range(1, pages + 1) %}
+<a href="{{ url_for('grades', page=p, q=request.args.get('q',''), subject_id=request.args.get('subject_id',''), value=request.args.get('value',''), sort=request.args.get('sort','date'), order=request.args.get('order','desc'), limit=request.args.get('limit',10)) }}"{% if p == page %} aria-current="page"{% endif %}>{{ p }}</a>
+{% endfor %}
+{% endblock %}
