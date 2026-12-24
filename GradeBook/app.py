@@ -14,6 +14,8 @@ def db():
     if 'db' not in g:
         g.db = sqlite3.connect(current_app.config['DATABASE'])
         g.db.row_factory = sqlite3.Row
+        # SQLite LIKE без дополнительной обработки нечувствителен к регистру только для ASCII.
+        g.db.create_function('CASEFOLD', 1, lambda value: str(value or '').casefold())
         g.db.execute('PRAGMA foreign_keys = ON')
     return g.db
 
@@ -45,11 +47,32 @@ def login_required(fn):
 def subjects():
     return db().execute('SELECT * FROM subjects WHERE user_id=? ORDER BY name', (session['user_id'],)).fetchall()
 
-def grade_rows():
-    return db().execute('SELECT grades.*, subjects.name AS subject FROM grades JOIN subjects ON grades.subject_id=subjects.id WHERE subjects.user_id=?', (session['user_id'],)).fetchall()
+# Общая часть SQL-запроса. Владелец всегда определяется по сессии.
+GRADE_FROM = (
+    " FROM grades JOIN subjects ON grades.subject_id=subjects.id"
+    " WHERE subjects.user_id=?"
+)
+GRADE_SELECT = "SELECT grades.*, subjects.name AS subject" + GRADE_FROM
+SORT_COLUMNS = {
+    'date': 'grades.date', 'value': 'grades.value',
+    'subject': 'CASEFOLD(subjects.name)', 'id': 'grades.id',
+}
+
+
+def grade_rows(subject_id=None):
+    sql = GRADE_SELECT
+    params = [session['user_id']]
+    if subject_id is not None:
+        sql += " AND grades.subject_id=?"
+        params.append(subject_id)
+    return db().execute(sql + " ORDER BY grades.date DESC, grades.id DESC", params).fetchall()
+
 
 def own_grade(id):
-    return next((dict(r) for r in grade_rows() if r['id']==id), None)
+    # Не загружаем все оценки: проверка владельца и ID происходит в SQLite.
+    row = db().execute(GRADE_SELECT + " AND grades.id=?", (session['user_id'], str(id))).fetchone()
+    return dict(row) if row is not None else None
+
 
 def valid_username(username):
     return bool(username.strip())
@@ -80,17 +103,46 @@ def validate_grade(data):
         raise ValueError('Оценка должна быть от 1 до 5, предмет — из вашего списка')
     return values
 
-def filtered(rows):
-    sid = request.args.get('subject_id','')
-    if sid:
-        rows = [r for r in rows if str(r['subject_id'])==sid]
-    key = request.args.get('sort','date')
-    if key not in ('date','value','subject','id'):
-        key = 'date'
-    rows.sort(key=lambda r:r[key], reverse=request.args.get('order','desc')!='asc')
-    page = max(1, request.args.get('page',1,type=int))
-    limit = min(100,max(1,request.args.get('limit',10,type=int)))
-    return rows[(page-1)*limit:page*limit], page, (len(rows)+limit-1)//limit
+def filtered():
+    """Поиск, фильтрация, сортировка и пагинация выполняются средствами SQLite."""
+    where = GRADE_FROM
+    params = [session['user_id']]
+
+    subject_id = request.args.get('subject_id', '').strip()
+    if subject_id:
+        where += " AND grades.subject_id=?"
+        params.append(subject_id)
+
+    value = request.args.get('value', '').strip()
+    if value:
+        where += " AND grades.value=?"
+        params.append(value)
+
+    query = request.args.get('q', '').strip()
+    if query:
+        # Ищем буквальное вхождение текста (включая % и _), без SQL-инъекций.
+        pattern = '%' + query.casefold().replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
+        where += " AND (CASEFOLD(subjects.name) LIKE ? ESCAPE '!' OR CASEFOLD(grades.comment) LIKE ? ESCAPE '!')"
+        params.extend([pattern, pattern])
+
+    sort_column = SORT_COLUMNS.get(request.args.get('sort', 'date'), SORT_COLUMNS['date'])
+    direction = 'ASC' if request.args.get('order', 'desc') == 'asc' else 'DESC'
+    page = max(1, request.args.get('page', 1, type=int))
+    limit = min(100, max(1, request.args.get('limit', 10, type=int)))
+    count = db().execute("SELECT COUNT(*)" + where, params).fetchone()[0]
+    pages = (count + limit - 1) // limit
+
+    if page > pages:
+        return [], page, pages
+
+    # Имя столбца и направление берутся только из белого списка, остальные значения — параметры.
+    sql = (
+        "SELECT grades.*, subjects.name AS subject" + where
+        + f" ORDER BY {sort_column} {direction}, grades.id {direction} LIMIT ? OFFSET ?"
+    )
+    rows = db().execute(sql, [*params, limit, (page - 1) * limit]).fetchall()
+    return rows, page, pages
+
 
 def register():
     error = None
@@ -149,11 +201,11 @@ def subject_list():
 def subject_detail(id):
     subject=next((s for s in subjects() if s['id']==id),None)
     if subject is None: abort(404)
-    return render_template('detail.html',subject=subject,rows=[r for r in grade_rows() if r['subject_id']==id])
+    return render_template('detail.html',subject=subject,rows=grade_rows(subject_id=id))
 
 @login_required
 def grades():
-    rows,page,pages=filtered(grade_rows())
+    rows,page,pages=filtered()
     return render_template('grades.html',rows=rows,page=page,pages=pages,subjects=subjects())
 
 @login_required
@@ -203,6 +255,12 @@ def like(id):
 
 @login_required
 def note_delete(id):
+    # Гостевая книга общая, поэтому существование записи не является секретом.
+    note = db().execute('SELECT user_id FROM notes WHERE id=?', (str(id),)).fetchone()
+    if note is None:
+        abort(404)
+    if note['user_id'] != session['user_id']:
+        abort(403)
     db().execute('DELETE FROM notes WHERE id=? AND user_id=?',(id,session['user_id'])); db().commit()
     return redirect(url_for('guestbook'))
 
@@ -212,7 +270,7 @@ def api_grades(id=None):
     if id is not None and item is None: return jsonify(error='Запись не найдена'),404
     if request.method=='GET':
         if id is not None: return jsonify(item)
-        rows,page,pages=filtered(grade_rows())
+        rows,page,pages=filtered()
         return jsonify(items=[dict(r) for r in rows],page=page,pages=pages)
     if request.method=='DELETE':
         db().execute('DELETE FROM grades WHERE id=?',(id,)); db().commit()
@@ -233,6 +291,14 @@ def api_grades(id=None):
 @login_required
 def api_subjects():
     return jsonify([dict(s) for s in subjects()])
+
+def access_error(error):
+    # Личные ресурсы другого пользователя отвечают 404, чтобы не раскрывать их существование.
+    message = 'Доступ запрещён' if error.code == 403 else 'Запись не найдена'
+    if request.path.startswith('/api/'):
+        return jsonify(error=message), error.code
+    return render_template('error.html', status=error.code, message=message), error.code
+
 
 def create_app(test_config=None, *, instance_path=None):
     # Flask создаёт отдельный экземпляр приложения для каждого теста.
@@ -256,6 +322,8 @@ def create_app(test_config=None, *, instance_path=None):
         )
     Session(app)
     app.teardown_appcontext(close_db)
+    app.register_error_handler(403, access_error)
+    app.register_error_handler(404, access_error)
 
     app.add_url_rule('/register', view_func=register, methods=['GET','POST'])
     app.add_url_rule('/login', view_func=login, methods=['GET','POST'])
@@ -281,4 +349,4 @@ def create_app(test_config=None, *, instance_path=None):
 
 
 if __name__ == '__main__':
-    create_app().run(debug=True)
+    create_app().run()
